@@ -1,3 +1,5 @@
+
+
 import React, { useEffect, useState } from 'react';
 import { Code, Camera, Palette, Globe, Briefcase, Quote, Users, TrendingUp } from 'lucide-react';
 import { supabase } from "./lib/supabaseClient"
@@ -54,6 +56,8 @@ const caseStudies: CaseStudy[] = [
   }
 ];
 
+
+
 function App() {
   const [selectedCase, setSelectedCase] = useState<string | null>(null);
   const [votes, setVotes] = useState({
@@ -66,9 +70,31 @@ function App() {
 
   const [hasVoted, setHasVoted] = useState(false)
 
+  // Tạo fingerprint duy nhất cho mỗi browser
+  const generateFingerprint = async () => {
+    // Sử dụng các thuộc tính trình duyệt để tạo ID tương đối ổn định
+    const fingerprint = [
+      navigator.userAgent,
+      navigator.language,
+      navigator.hardwareConcurrency,
+      screen.width,
+      screen.height,
+      new Date().getTimezoneOffset(),
+    ].join('|')
+
+    // Hash đơn giản
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprint))
+    return Array.from(new Uint8Array(hash)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
+  }
+
   // Load votes lần đầu và subscribe realtime
   useEffect(() => {
-    loadVotes()
+    const initVoteSystem = async () => {
+      await loadVotes()
+      await checkVoteStatus()
+    }
+
+    initVoteSystem()
 
     // Subscribe realtime
     const channel = supabase
@@ -91,6 +117,8 @@ function App() {
     }
   }, [])
 
+
+
   // Hàm fetch tổng vote từ DB
   const loadVotes = async () => {
     const { data, error } = await supabase.from("votes").select("sector")
@@ -112,23 +140,80 @@ function App() {
   }
 
   // Hàm bấm vote → insert record vào Supabase
+  // const handleVote = async (sector: keyof typeof votes) => {
+  //   if (!hasVoted) {
+  //     // Cập nhật UI ngay lập tức
+  //     setVotes(prev => ({
+  //       ...prev,
+  //       [sector]: prev[sector] + 1,
+  //     }));
+
+  //     setHasVoted(true);
+
+  //     // Gửi lên Supabase
+  //     const { error } = await supabase.from("votes").insert([{ sector }]);
+  //     if (error) console.error(error);
+  //   }
+  // };
+
+  // Hàm vote với fingerprint
   const handleVote = async (sector: keyof typeof votes) => {
-    if (!hasVoted) {
-      // Cập nhật UI ngay lập tức
-      setVotes(prev => ({
-        ...prev,
-        [sector]: prev[sector] + 1,
-      }));
-
-      setHasVoted(true);
-
-      // Gửi lên Supabase
-      const { error } = await supabase.from("votes").insert([{ sector }]);
-      if (error) console.error(error);
+    if (hasVoted) {
+      alert('Bạn đã vote rồi! Mỗi thiết bị chỉ được vote một lần.')
+      return
     }
-  };
+
+    try {
+      const fingerprint = localStorage.getItem('vote_fingerprint') || await generateFingerprint()
+
+      const { error } = await supabase.from("votes").insert([{
+        sector,
+        fingerprint,
+      }])
+
+      if (error) {
+        if (error.code === '23505') { // Unique constraint violation
+          console.log('User already voted')
+          setHasVoted(true)
+          return
+        }
+        throw error
+      }
+
+      setHasVoted(true)
+      localStorage.setItem('hasVoted', 'true')
+
+    } catch (error) {
+      console.error('Vote failed:', error)
+      alert('Có lỗi xảy ra khi vote. Vui lòng thử lại.')
+    }
+  }
 
 
+  // Kiểm tra xem user đã vote chưa
+  const checkVoteStatus = async () => {
+    try {
+      let fingerprint = localStorage.getItem('vote_fingerprint')
+
+      if (!fingerprint) {
+        fingerprint = await generateFingerprint()
+        localStorage.setItem('vote_fingerprint', fingerprint)
+      }
+
+      // Kiểm tra trong database xem fingerprint này đã vote chưa
+      const { data, error } = await supabase
+        .from('votes')
+        .select('id')
+        .eq('fingerprint', fingerprint)
+        .maybeSingle()
+
+      if (error) throw error
+      setHasVoted(!!data)
+
+    } catch (error) {
+      console.error('Error checking vote status:', error)
+    }
+  }
 
   const totalVotes = Object.values(votes).reduce((sum, count) => sum + count, 0);
 
